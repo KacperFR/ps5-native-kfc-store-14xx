@@ -502,6 +502,21 @@ function reportAvailability(ftp) {
     ftp.status === "unavailable" ? "ftp-unavailable" : "no-files";
 }
 
+async function checkPs5Ftp(ip) {
+  if (!validPrivateIPv4(ip))
+    throw Object.assign(new Error("Enter a private PS5 IPv4 address"), { status: 400 });
+  let socket;
+  try {
+    socket = await connect(ip, FTP_PORT);
+    const greeting = await withTimeout(new FtpControl(socket).reply());
+    return greeting.code === 220;
+  } catch {
+    return false;
+  } finally {
+    socket?.destroy();
+  }
+}
+
 async function createCompatibilityReport(ip, backend) {
   if (!validPrivateIPv4(ip))
     throw Object.assign(new Error("Enter a private PS5 IPv4 address"), { status: 400 });
@@ -510,5 +525,5 @@ async function createCompatibilityReport(ip, backend) {
     availability: reportAvailability(ftp) };
 }
 
-module.exports = { validPrivateIPv4, collectFtpFiles, buildSafeArchive,
+module.exports = { checkPs5Ftp, validPrivateIPv4, collectFtpFiles, buildSafeArchive,
   reportAvailability, createCompatibilityReport };

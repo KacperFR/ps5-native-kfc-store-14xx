@@ -11,6 +11,18 @@ const { verifyInside } = require("./catalog");
 
 function bad(message, status) { throw Object.assign(new Error(message), { status }); }
 
+const interruptedReason = "Automatically canceled after the transfer was interrupted.";
+
+function isStopped(row) {
+  return row.phase === "canceled" || row.phase === "failed";
+}
+
+function markCanceled(row, reason) {
+  row.phase = "canceled";
+  row.stalled = false;
+  row.error = reason;
+}
+
 function parseRange(header, size) {
   if (!header) return { start: 0, end: size - 1, partial: false };
   const match = /^bytes=(\d*)-(\d*)$/.exec(header);
@@ -51,7 +63,7 @@ function accountDeliveredBytes(row, offset, size) {
 }
 
 function accountFinishedResponse(row) {
-  if (row.phase !== "canceled" && row.bytes >= row.total)
+  if (!isStopped(row) && row.bytes >= row.total)
     row.phase = "submitted";
 }
 
@@ -116,6 +128,14 @@ function createInstalls(state, catalog, config) {
   if (key.length !== 32) throw new Error("Invalid ticket signing key");
   const pace = createTransferPacer();
   const active = new Map();
+  const interrupted = new Set();
+  const staleJobs = Object.values(state.read().jobs).filter(row =>
+    row.phase === "downloading" && row.stalled);
+  if (staleJobs.length) {
+    state.update(data => {
+      for (const row of staleJobs) markCanceled(data.jobs[row.id], interruptedReason);
+    });
+  }
   const rates = createTransferRateTracker();
   function sign(payload) {
     const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -188,11 +208,15 @@ function createInstalls(state, catalog, config) {
   function cancel(id, owner) {
     const row = state.read().jobs[id];
     if (!row || row.ownerId !== owner.consoleId) return null;
+    return cancelJob(id, "Canceled by the console.");
+  }
+  function cancelJob(id, reason) {
+    const row = state.read().jobs[id];
+    if (!row) return null;
+    if (row.phase === "canceled") return view(row);
     if (!["queued", "downloading"].includes(row.phase)) bad("Install cannot be canceled", 409);
     const result = state.update(data => {
-      data.jobs[id].phase = "canceled";
-      data.jobs[id].stalled = false;
-      data.jobs[id].error = "";
+      markCanceled(data.jobs[id], reason);
       return view(data.jobs[id]);
     });
     for (const response of active.get(id) || []) response.destroy();
@@ -201,7 +225,7 @@ function createInstalls(state, catalog, config) {
   }
   function record(id, offset, size) {
     const row = state.read().jobs[id];
-    if (!row || row.phase === "canceled") bad("Download canceled", 409);
+    if (!row || isStopped(row)) bad("Download stopped", 409);
     const before = row.bytes;
     accountDeliveredBytes(row, offset, size);
     rates.record(id, before, row.bytes);
@@ -231,7 +255,7 @@ function createInstalls(state, catalog, config) {
     try { media = await verifyInside(pkg.file, config.packageDirectories); }
     catch {
       row = currentRow();
-      if (row && row.phase !== "canceled") {
+      if (row && !isStopped(row)) {
         row.phase = "failed";
         row.error = "Package file is unavailable";
       }
@@ -301,13 +325,6 @@ function createInstalls(state, catalog, config) {
     } });
     const disconnected = () => {
       if (!res.writableFinished) {
-        const current = currentRow();
-        if (current && current.phase !== "canceled" && current.phase !== "failed") {
-          current.phase = "downloading";
-          current.stalled = true;
-          current.error = "Transfer interrupted; the client can resume";
-          state.save();
-        }
         sink.destroy(new Error("Client disconnected"));
       }
     };
@@ -326,39 +343,41 @@ function createInstalls(state, catalog, config) {
       res.end();
       await flushed;
       const current = currentRow();
-      if (current) {
+      if (current && !isStopped(current)) {
         accountFinishedResponse(current);
         current.stalled = false;
         current.error = "";
       }
     } catch (cause) {
       const current = currentRow();
-      if (current && current.phase !== "canceled") {
-        if (sourceError) {
+      if (current && !isStopped(current) && current.phase !== "submitted") {
+        if (sourceError || cause.status === 403) {
           current.phase = "failed";
           current.stalled = false;
-          current.error = "Package file could not be read";
+          current.error = sourceError ? "Package file could not be read" : "Download access revoked";
         } else {
-          // Range requests can resume after a client disconnect. Preserve the
-          // delivered byte ranges and surface a stalled transfer to the UI.
-          current.phase = "downloading";
-          current.stalled = true;
-          current.error = "Transfer interrupted; the client can resume";
+          // A parallel range may still finish the package.
+          interrupted.add(jobId);
         }
       }
       throw cause;
     } finally {
       res.off("close", disconnected);
-      state.save();
       active.get(jobId)?.delete(res);
       if (!active.get(jobId)?.size) {
         active.delete(jobId);
-        if (currentRow()?.phase !== "downloading" || currentRow()?.stalled)
-          rates.clear(jobId);
+        const current = currentRow();
+        if (interrupted.delete(jobId) && current && !isStopped(current) && current.phase !== "submitted")
+          markCanceled(current, interruptedReason);
+        if (current?.phase !== "downloading") rates.clear(jobId);
       }
+      state.save();
     }
   }
-  return { start, job, list, listAll, cancel, serve };
+  function cancelAsAdmin(id) {
+    return cancelJob(id, "Canceled by an administrator.");
+  }
+  return { start, job, list, listAll, cancel, cancelAsAdmin, serve };
 }
 
 module.exports = { createInstalls, parseRange, mergeRange,

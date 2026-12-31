@@ -47,11 +47,14 @@ function createAuth(state, config) {
   const adminPassword = readPasswordRecord(config.adminCredentialsFile ||
     path.join(config.dataDirectory, "admin-password.json"));
   const openAccess = config.openAccess === true || (!adminPassword && !config.adminToken);
-  const adminSessions = new Map();
+  // Bind persisted sessions to the credentials that issued them.
+  const credentialScope = hash(JSON.stringify([adminPassword, config.adminToken || "", openAccess]));
+  const sessionDigest = token => hash(credentialScope + ":" + token);
   const loginAttempts = new Map();
   function permissions(row) {
-    const all = new Set(row.permissions || []);
-    for (const groupId of row.groups || [])
+    if (!row.groups?.length) return new Set(row.permissions || []);
+    const all = new Set();
+    for (const groupId of row.groups)
       for (const permission of state.read().groups[groupId]?.permissions || [])
         all.add(permission);
     return all;
@@ -110,17 +113,27 @@ function createAuth(state, config) {
   function admin(token) {
     if (openAccess) return true;
     if (legacyAdminToken(token)) return true;
-    const expiry = adminSessions.get(hash(String(token || "")));
-    if (!expiry) return false;
-    if (expiry <= Date.now()) { adminSessions.delete(hash(token)); return false; }
-    return true;
+    const expiry = state.read().adminSessions?.[sessionDigest(token || "")];
+    return typeof expiry === "number" && expiry > Date.now();
+  }
+  function adminLogout(token) {
+    const digest = sessionDigest(token);
+    if (state.read().adminSessions?.[digest])
+      state.update(data => { delete data.adminSessions[digest]; });
+  }
+  function issueSession(now) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    const expires = now + ADMIN_SESSION_MS;
+    if (!openAccess) state.update(data => {
+      const sessions = data.adminSessions ??= {};
+      for (const [digest, expiry] of Object.entries(sessions))
+        if (expiry <= now) delete sessions[digest];
+      sessions[sessionDigest(token)] = expires;
+    });
+    return { token, expiresAt: new Date(expires).toISOString() };
   }
   function adminLogin(password, remoteAddress) {
-    if (openAccess) {
-      const token = crypto.randomBytes(32).toString("base64url");
-      adminSessions.set(hash(token), Date.now() + ADMIN_SESSION_MS);
-      return { token, expiresAt: new Date(Date.now() + ADMIN_SESSION_MS).toISOString() };
-    }
+    if (openAccess) return issueSession(Date.now());
     const key = hash(String(remoteAddress || "unknown"));
     const now = Date.now();
     const recent = (loginAttempts.get(key) || []).filter(time => now - time < 15 * 60 * 1000);
@@ -131,15 +144,13 @@ function createAuth(state, config) {
       throw Object.assign(new Error("Incorrect admin password"), { status: 401 });
     }
     loginAttempts.delete(key);
-    for (const [digest, expiry] of adminSessions)
-      if (expiry <= now) adminSessions.delete(digest);
-    const token = crypto.randomBytes(32).toString("base64url");
-    adminSessions.set(hash(token), now + ADMIN_SESSION_MS);
-    return { token, expiresAt: new Date(now + ADMIN_SESSION_MS).toISOString() };
+    return issueSession(now);
   }
   function updateConsole(id, patch) {
     const existing = state.read().consoles[id];
     if (!existing) return null;
+    if (patch.name !== undefined && (typeof patch.name !== "string" || patch.name.trim().length > 80))
+      throw Object.assign(new Error("Console name must be 80 characters or fewer"), { status: 400 });
     if (patch.speedLimitMbps !== undefined &&
         (!Number.isInteger(patch.speedLimitMbps) || patch.speedLimitMbps < 1 ||
          patch.speedLimitMbps > 10000))
@@ -150,8 +161,10 @@ function createAuth(state, config) {
     if (patch.permissions !== undefined && (!Array.isArray(patch.permissions) ||
         patch.permissions.some(item => !["catalog.read", "package.download"].includes(item))))
       throw Object.assign(new Error("Invalid permissions"), { status: 400 });
+    if (Array.isArray(patch.groups) && patch.groups.length > 1)
+      throw Object.assign(new Error("Choose at most one access group"), { status: 400 });
     if (patch.groups !== undefined && (!Array.isArray(patch.groups) ||
-        patch.groups.length > 20 || patch.groups.some(item =>
+        patch.groups.some(item =>
           typeof item !== "string" || item.length > 80 ||
           !state.read().groups[item])))
       throw Object.assign(new Error("Invalid groups"), { status: 400 });
@@ -159,6 +172,7 @@ function createAuth(state, config) {
       const row = data.consoles[id];
       if (row.revoked)
         throw Object.assign(new Error("Console is revoked"), { status: 409 });
+      if (patch.name !== undefined) row.name = patch.name.trim();
       for (const key of ["approved", "revoked", "speedLimitMbps", "permissions", "groups"])
         if (patch[key] !== undefined) row[key] = patch[key];
       if (patch.approved === false || patch.revoked === true) {
@@ -170,7 +184,7 @@ function createAuth(state, config) {
     });
   }
   function publicConsole(row) {
-    return { consoleId: row.consoleId, approved: row.approved,
+    return { consoleId: row.consoleId, name: row.name ?? "", approved: row.approved,
       revoked: row.revoked, speedLimitMbps: row.speedLimitMbps,
       permissions: row.permissions, groups: row.groups,
       effectivePermissions: [...permissions(row)],
@@ -181,7 +195,7 @@ function createAuth(state, config) {
     const row = state.read().consoles[id];
     return row ? { ...row, permissions: [...permissions(row)] } : null;
   }
-  return { start, poll, authenticate, admin, adminLogin, updateConsole,
+  return { start, poll, authenticate, admin, adminLogin, adminLogout, updateConsole,
     consoleById,
     listConsoles: () => Object.values(state.read().consoles).map(publicConsole) };
 }

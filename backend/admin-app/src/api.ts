@@ -212,8 +212,12 @@ async function downloadCompatibilityReport(ps5Ip: string): Promise<{
     availability: response.headers.get('X-Native-Report-Status') || 'unknown' };
 }
 export const api = {
+  adminLogout: () => request('/api/admin/logout', { method: 'POST', body: json({}) }),
   adminLogin: (password: string) => request<{ token: string; expiresAt: string }>(
     '/api/admin/login', { method: 'POST', body: json({ password }) }),
+  checkPs5Ftp: (ps5Ip: string, signal: AbortSignal) =>
+    request<{ active: boolean }>('/api/admin/compatibility-report/ftp',
+      { method: 'POST', body: json({ ps5Ip }), signal }),
   downloadCompatibilityReport,
   setupStatus: () => request<SetupStatus>('/api/admin/setup/status'),
   sources: () => request<SourcesResponse>('/api/admin/sources'),
@@ -271,6 +275,8 @@ export const api = {
   updatePackage: (id: string, patch: Record<string, unknown>) =>
     request<unknown>(`/api/admin/packages/${encodeURIComponent(id)}`, { method: 'PATCH', body: json(patch) }),
   consoles: () => request<{ items: StoreConsole[] }>('/api/admin/consoles'),
+  cancelInstall: (id: string) => request<{ job: Omit<AdminInstall, 'consoleId'> }>(
+    `/api/admin/installs/${id}/cancel`, { method: 'POST', body: json({}) }),
   installs: () => request<{ items: AdminInstall[] }>('/api/admin/installs'),
   updateConsole: (id: string, patch: Record<string, unknown>) =>
     request<{ console: StoreConsole }>(`/api/admin/consoles/${encodeURIComponent(id)}`,
@@ -362,6 +368,7 @@ export interface CatalogAdmin {
   artworkRoots: string[];
 }
 export interface StoreConsole {
+  name: string;
   consoleId: string;
   approved: boolean;
   revoked: boolean;
@@ -383,6 +390,7 @@ export interface AdminInstall {
   progress: number;
   speedBytesPerSecond: number;
   stalled: boolean;
+  canCancel: boolean;
   error: string;
 }
 export interface StoreGroup {

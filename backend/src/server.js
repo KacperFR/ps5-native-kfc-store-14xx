@@ -19,7 +19,7 @@ const { createAuth } = require("./auth");
 const { inspectDirectory, checkOrigin, listSubdirectories, filesystemRoots,
   normalizeSourceId, writePrivate } = require("./setup");
 const { createInstalls } = require("./installs");
-const { createCompatibilityReport } = require("./compatibility-report");
+const { checkPs5Ftp, createCompatibilityReport } = require("./compatibility-report");
 const { syntheticProductId } = require("./store-ems-projection");
 const { storeProjection, guestStoreProjection, nativeV1Snapshot } = require("./store-projection");
 const { previewNativeLayout } = require("./native-store-preview");
@@ -113,7 +113,8 @@ function catalogOverridesFromEdit(input, discovered) {
   return overrides;
 }
 
-function createApp(config) {
+function createApp(config, { adminDev = false } = {}) {
+  let adminDevServer;
   const state = createState(config.dataDirectory);
   const catalog = createCatalog(config);
   const scanEnabled = config.scan?.enabled === true;
@@ -533,15 +534,26 @@ function createApp(config) {
         "Cache-Control": "public, max-age=31536000, immutable" });
       return res.end(bytes);
     }
-    const adminAsset = /^\/admin\/assets\/([A-Za-z0-9._-]+\.(?:js|css))$/.exec(route);
-    if (method === "GET" &&
-        (route === "/admin" || route === "/admin/" || adminAsset)) {
+    if (adminDev && (route === "/admin" || route.startsWith("/admin/"))) {
+      if (route === "/admin") {
+        res.writeHead(307, { Location: "/admin/" + url.search });
+        return res.end();
+      }
+      adminDevServer ??= import("../admin-app/dev-server.mjs")
+        .then(({ startAdminDevServer }) => startAdminDevServer(server))
+        .catch(cause => { adminDevServer = undefined; throw cause; });
+      const vite = await adminDevServer;
+      return vite.middlewares(req, res, () => send(res, 404, { error: "Admin asset not found" }));
+    }
+    const adminAsset = /^\/admin\/assets\/([A-Za-z0-9._-]+\.(?:js|css|png))$/.exec(route);
+    const adminPage = /^\/admin(?:\/(?:overview|sources|catalog|native-store|downloads|consoles))?\/?$/.test(route);
+    if (method === "GET" && (adminPage || adminAsset)) {
       const name = adminAsset ? path.join("assets", adminAsset[1]) : "index.html";
       const file = path.resolve(__dirname, "../web", name);
       let contents;
       try { contents = fs.readFileSync(file); }
       catch { error("Admin page asset not found", 404); }
-      const type = name.endsWith(".html") ? "text/html; charset=utf-8" :
+      const type = name.endsWith(".png") ? "image/png" : name.endsWith(".html") ? "text/html; charset=utf-8" :
         name.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8";
       res.writeHead(200, { "Content-Type": type, "Content-Length": contents.length,
         "Cache-Control": adminAsset ? "public, max-age=31536000, immutable" : "no-store",
@@ -555,8 +567,24 @@ function createApp(config) {
 
   async function adminRoutes(req, res, route, method) {
     requireAdmin(req);
+    if (route === "/api/admin/logout" && method === "POST") {
+      requireEmpty(await body(req));
+      auth.adminLogout(bearer(req));
+      return send(res, 200, { ok: true });
+    }
+    const cancelInstall = /^\/api\/admin\/installs\/([a-f0-9-]{36})\/cancel$/.exec(route);
+    if (cancelInstall && method === "POST") {
+      requireEmpty(await body(req));
+      const job = installs.cancelAsAdmin(cancelInstall[1]);
+      if (!job) error("Install job not found", 404);
+      return send(res, 200, { job });
+    }
     if (route === "/api/admin/installs" && method === "GET")
       return send(res, 200, { items: installs.listAll() });
+    if (route === "/api/admin/compatibility-report/ftp" && method === "POST") {
+      const { ps5Ip } = await body(req);
+      return send(res, 200, { active: await checkPs5Ftp(ps5Ip) });
+    }
     if (route === "/api/admin/compatibility-report" && method === "POST") {
       const input = await body(req);
       if (Object.keys(input).length !== 1 ||
@@ -981,12 +1009,15 @@ function createApp(config) {
         cause.message : "Internal server error" });
     });
   });
-  server.on("close", () => { if (scanTimer) clearInterval(scanTimer); });
+  server.on("close", () => {
+    if (scanTimer) clearInterval(scanTimer);
+    adminDevServer?.then(vite => vite.close()).catch(console.error);
+  });
   return { server, state, catalog, auth, installs, scanner, initialScan, refreshCatalog };
 }
 
 function startConfigured(config = loadConfig()) {
-  const { server, initialScan } = createApp(config);
+  const { server, initialScan } = createApp(config, { adminDev: process.env.npm_lifecycle_event === "dev" });
   server.listen(config.port, config.host, () => {
     console.log(`Native Store server listening on ${config.host}:${config.port}`);
     console.log(`Admin page: ${config.origin}/admin`);

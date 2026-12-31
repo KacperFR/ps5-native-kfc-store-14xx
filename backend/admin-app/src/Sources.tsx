@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Folder, FolderOpen, FolderPlus, LoaderCircle, Save, Trash2 } from 'lucide-react';
+import { ArrowUp, CheckCircle2, ChevronRight, Folder, FolderOpen, FolderPlus, HardDrive, LoaderCircle, Save, Trash2, X } from 'lucide-react';
 import { api } from './api';
 import type { DirectoryCheckResult, PackageSource, SourcesResponse } from './api';
 
@@ -10,6 +10,7 @@ interface DraftSource {
   check?: DirectoryCheckResult | null;
   checking?: boolean;
   checkError?: string;
+  original?: PackageSource;
 }
 
 const errorMessage = (cause: unknown) =>
@@ -46,6 +47,7 @@ export default function Sources({
       setRows(
         data.sources.map(src => ({
           key: `src-${nextKey.current++}`,
+          original: src,
           id: src.id,
           path: src.path,
         }))
@@ -83,17 +85,20 @@ export default function Sources({
       updateRow(key, { check: null, checkError: 'Enter or browse to a folder path first.' });
       return;
     }
+    function finishCheck(patch: Partial<DraftSource>) {
+      setRows(current => current.map(row => row.key === key && row.path.trim() === dir ?
+        { ...row, ...patch, checking: false } : row));
+    }
     updateRow(key, { checking: true, checkError: '' });
     try {
       const result = await api.checkDirectory(dir, true);
-      updateRow(key, {
-        checking: false,
+      finishCheck({
         check: result,
         path: result.readable ? result.path : dir,
         checkError: result.readable ? '' : result.message,
       });
     } catch (cause) {
-      updateRow(key, { checking: false, check: null, checkError: errorMessage(cause) });
+      finishCheck({ check: null, checkError: errorMessage(cause) });
     }
   }
 
@@ -118,13 +123,15 @@ export default function Sources({
   }
 
   function openPicker(row: DraftSource) {
+    setPickerPath(''); setPickerParent('');
     setPickerRowKey(row.key);
     const start = row.path.trim() || info?.homeDirectory || info?.roots?.[0] || '/';
+    setPickerInput(start);
     void navigatePicker(start);
   }
 
   function selectPickedFolder() {
-    if (!pickerRowKey || !pickerPath) return;
+    if (!pickerRowKey || !pickerPath || pickerError || pickerBusy || pickerInput !== pickerPath) return;
     const key = pickerRowKey;
     const chosen = pickerPath;
     updateRow(key, { path: chosen, check: null, checkError: '' });
@@ -148,6 +155,7 @@ export default function Sources({
       setRows(
         result.sources.map(src => ({
           key: `src-${nextKey.current++}`,
+          original: src,
           id: src.id,
           path: src.path,
         }))
@@ -164,7 +172,20 @@ export default function Sources({
     }
   }
 
-  const liveById = new Map<string, PackageSource>((info?.sources || []).map(s => [s.id, s]));
+  useEffect(() => {
+    if (!pickerRowKey) return;
+    const opener = document.activeElement;
+    document.getElementById('picker-location')?.focus();
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setPickerRowKey(null);
+    }
+    document.addEventListener('keydown', onKey);
+    return () => {
+      pickerReq.current++;
+      document.removeEventListener('keydown', onKey);
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    };
+  }, [pickerRowKey]);
 
   if (loading) {
     return (
@@ -176,16 +197,11 @@ export default function Sources({
 
   return (
     <div className="stack">
-      <form className="surface-panel panel-pad stack" onSubmit={event => void saveSources(event)}>
-        <div className="panel-heading">
+      <form className="surface-panel sources-panel" onSubmit={event => void saveSources(event)}>
+        <div className="sources-heading">
           <div>
-            <span className="eyebrow">PACKAGE SOURCES</span>
-            <h2>Package folders (PS5 &amp; PS4 PKGs)</h2>
-            <p>
-              Add as many local folders, external drives, or network shares as you want (for example one folder
-              for PS5 PKGs and another for PS4 PKGs). Subfolders are scanned automatically and changes apply
-              immediately with no restart.
-            </p>
+            <h2><FolderOpen size={18} aria-hidden="true" />Package folders <span>{rows.length}</span></h2>
+            <p>Save your folders to scan them and their subfolders for PS5 and PS4 packages.</p>
           </div>
           <div className="panel-actions">
             <button className="btn btn-soft btn-small" type="button" onClick={addRow} disabled={saving || rows.length >= 32}>
@@ -198,33 +214,34 @@ export default function Sources({
           </div>
         </div>
 
-        <div className="stack">
-          {rows.map((row, index) => {
-            const live = liveById.get(row.id);
+        <div className="source-list">
+          {rows.map(row => {
+            const changed = !row.original || row.path !== row.original.path || row.id !== row.original.id;
+            const live = changed ? undefined : row.original;
             const check = row.check;
             const breakdown: string[] = [];
             if (check?.ps5Packages) breakdown.push(`${check.ps5Packages} PS5`);
             if (check?.ps4Packages) breakdown.push(`${check.ps4Packages} PS4`);
             return (
-              <div className="source-row" key={row.key}>
+              <fieldset className="source-row" key={row.key} disabled={saving} aria-label={row.id || 'New source folder'}>
                 <div className="source-row-top">
                   <label className="field source-id-field">
-                    <span>Source name #{index + 1}</span>
+                    <span>{row.id !== row.original?.id && <b className="unsaved-mark" title="Unsaved change">*</b>}Source name</span>
                     <input
                       value={row.id}
                       maxLength={40}
-                      placeholder="Auto (e.g. ps5, ps4)"
+                      placeholder="Auto-generated"
                       onChange={event => updateRow(row.key, { id: event.target.value })}
                     />
                   </label>
                   <label className="field source-path-field">
-                    <span>Folder path</span>
+                    <span>{row.path !== row.original?.path && <b className="unsaved-mark" title="Unsaved change">*</b>}Folder path</span>
                     <input
                       value={row.path}
                       required
-                      placeholder="Choose a folder or paste a path (e.g. D:\PS4-PKGs)"
+                      placeholder="Browse or paste a server path"
                       onChange={event =>
-                        updateRow(row.key, { path: event.target.value, check: null, checkError: '' })
+                        updateRow(row.key, { path: event.target.value, checking: false, check: null, checkError: '' })
                       }
                     />
                   </label>
@@ -258,6 +275,7 @@ export default function Sources({
                   </div>
                 </div>
                 <div className="source-row-meta">
+                  {!check && !live && !row.checkError && <span className="muted">{row.checking ? 'Checking folder…' : 'Unsaved folder'}</span>}
                   {row.checkError && <span className="status-pill">{row.checkError}</span>}
                   {check && check.readable && (
                     <span className="status-pill status-ok">
@@ -274,15 +292,15 @@ export default function Sources({
                     </span>
                   )}
                 </div>
-              </div>
+              </fieldset>
             );
           })}
         </div>
-        <p className="muted">
-          Tip: Keeping a folder&apos;s Source name unchanged keeps its package IDs and Store layout pins stable across
-          scans. On Windows, network shares such as <code>\\server\share\pkgs</code> work when accessible to the
-          account running this server.
-        </p>
+        <details className="source-help">
+          <summary>Source names and network paths</summary>
+          <p>Keep source names stable to preserve package IDs and Store layout pins. For a network share,
+            use a path the server account can read.</p>
+        </details>
       </form>
 
       {pickerRowKey && (
@@ -295,12 +313,11 @@ export default function Sources({
           <div className="surface-panel panel-pad picker-dialog" role="dialog" aria-modal="true" aria-label="Choose folder">
             <div className="panel-heading">
               <div>
-                <span className="eyebrow">SERVER FOLDERS</span>
-                <h2>Choose a package folder</h2>
-                <p>Select a folder on the computer running Native Store.</p>
+                <h2><FolderOpen size={18} aria-hidden="true" />Choose a package folder</h2>
+                <p>Browse folders on the Store server.</p>
               </div>
-              <button className="btn btn-soft btn-small" type="button" onClick={() => setPickerRowKey(null)}>
-                Close
+              <button className="game-editor-close" type="button" aria-label="Close folder picker" onClick={() => setPickerRowKey(null)}>
+                <X size={17} />
               </button>
             </div>
 
@@ -313,7 +330,7 @@ export default function Sources({
                     className="btn btn-soft btn-small"
                     onClick={() => void navigatePicker(drive)}
                   >
-                    {drive}
+                    <HardDrive size={14} />{drive}
                   </button>
                 ))}
               </div>
@@ -321,7 +338,7 @@ export default function Sources({
 
             <div className="picker-path-bar">
               <input
-                value={pickerInput}
+                id="picker-location" value={pickerInput}
                 onChange={event => setPickerInput(event.target.value)}
                 onKeyDown={event => {
                   if (event.key === 'Enter') {
@@ -365,7 +382,7 @@ export default function Sources({
                       className="picker-entry"
                       onClick={() => void navigatePicker(next)}
                     >
-                      <Folder size={15} /> {name}
+                      <Folder size={15} /><span>{name}</span><ChevronRight size={14} />
                     </button>
                   );
                 })}
@@ -378,12 +395,12 @@ export default function Sources({
                 disabled={pickerBusy || !pickerParent || pickerParent === pickerPath}
                 onClick={() => void navigatePicker(pickerParent)}
               >
-                Up one folder
+                <ArrowUp size={14} />Up one folder
               </button>
               <button
                 className="btn btn-primary btn-small"
                 type="button"
-                disabled={pickerBusy || !pickerPath}
+                disabled={pickerBusy || !!pickerError || !pickerPath || pickerInput !== pickerPath}
                 onClick={selectPickedFolder}
               >
                 Select this folder

@@ -17,3 +17,4 @@ node_modules/
 *.rambundle
 NPXS40047-*.js
 *.ps.bundle
+dist/

@@ -22,7 +22,7 @@ A **PS5 firmware 14.23–14.42** A Payload that replaces the official PlayStatio
 
 ## Step 1: Set Up the Backend (Choose Your OS)
 
-Download the latest files from [Releases](https://github.com/KacperFR/ps5-native-kfc-store-14xx/releases).
+Download the latest files from [Releases](https://github.com/ElNino-Devs/ps5-native-kfc-store-14xx/releases).
 
 ### Windows
 1. Download **`native-store-public-v0.2.0.zip`** and extract it anywhere (e.g. Desktop or `C:\NativeStore`).
@@ -80,7 +80,7 @@ Complete the setup page that opens in Safari/Chrome and keep the Terminal window
 
 1. Start from a **fresh PS5 boot** with the PlayStation Store closed.
 2. Run **ElNino** + **`elfldr`** (port `9021`).
-3. Download **`NativeStore.elf`** from [Releases](https://github.com/KacperFR/ps5-native-kfc-store-14xx/releases) and send it to `<PS5-IP>:9021`.
+3. Download **`NativeStore.elf`** from [Releases](https://github.com/ElNino-Devs/ps5-native-kfc-store-14xx/releases) and send it to `<PS5-IP>:9021`.
    - You'll immediately see: **`KFC Store: Loading... Please wait (~15s).`**
    - `NativeStore.elf` installs the **KFC Store** shortcut in the PS5 **Media** tab, injects into `SceShellUI`, and exits cleanly (so it won't stay listed under Active Payloads — that's normal).
 4. **First time only:** Open **KFC Store** in the PS5 **Media** tab (or open `http://<PS5-IP>:4179/` from your PC/phone), type a name and your server's LAN IP (e.g. `192.168.1.50` — `http://` and `:4178` are added automatically), and press **Save & Use**.

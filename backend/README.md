@@ -382,6 +382,11 @@ versioned together after a live compatibility test. Publishing code to Git
 does not require publishing this npm package; `private: true` prevents an
 accidental `npm publish`.
 
+For admin development, run `npm ci` in `admin-app/` once, then run
+`npm run dev` from the backend directory. Open the usual `/admin` URL.
+Vite applies React and CSS edits in the open tab, and Node restarts the
+backend when server modules change.
+
 The source archive includes the built `/admin` page in `web/` and its React
 source in `admin-app/`. To rebuild the page after changing its source, run
 `npm ci` and `npm run build` inside `admin-app/`. That writes the production

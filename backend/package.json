@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node start.js",
+    "dev": "node --watch start.js",
     "release:check": "node scripts/check-release.js",
     "release:source": "node scripts/build-release.js"
   },
