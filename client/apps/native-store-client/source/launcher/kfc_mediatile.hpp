@@ -31,7 +31,6 @@ namespace mediatile_detail {
 
 constexpr const char *kNidAppInstInit = "540lotO7oHE";
 constexpr const char *kNidAppInstInstallTitleDir = "Wudg3Xe3heE";
-constexpr const char *kNidAppInstInstallAll = "+scQA5stvjs";
 
 inline bool write_file_bytes(const char *path, const void *buf, size_t len) {
   FILE *f = std::fopen(path, "wb");
@@ -135,7 +134,6 @@ inline bool register_kfc_media_tile(
 
   using InitFn = int (*)();
   using InstallDirFn = int (*)(const char *, const char *, void *);
-  using InstallAllFn = int (*)(void *);
 
   const auto fn_init = reinterpret_cast<InitFn>(
       kernel_dynlib_resolve(me, handle, mediatile_detail::kNidAppInstInit));
@@ -165,17 +163,23 @@ inline bool register_kfc_media_tile(
 
   const auto fn_inst = reinterpret_cast<InstallDirFn>(kernel_dynlib_resolve(
       me, handle, mediatile_detail::kNidAppInstInstallTitleDir));
-  if (fn_inst) {
-    rc = fn_inst(kKfcMediaTileTitleId, "/user/app/", nullptr);
-  } else {
-    const auto fn_all = reinterpret_cast<InstallAllFn>(kernel_dynlib_resolve(
-        me, handle, mediatile_detail::kNidAppInstInstallAll));
-    if (!fn_all) {
-      LOG_WARN("Media tab tile: no AppInstallTitleDir or AppInstallAll");
-      return false;
-    }
-    rc = fn_all(nullptr);
+  if (!fn_inst) {
+    // Intentionally do NOT fall back to sceAppInstUtilAppInstallAll here.
+    // AppInstallAll batch-promotes every entry under /user/app into app.db,
+    // including foreign, eboot-less launcher stubs such as HyperMount's
+    // FAKE10101 tile. The firmware cannot cleanly promote those (InsertContentInfo
+    // fails with 0x80f5000c), so AppBrowse flags /app.db as corrupt and ShellUI
+    // reboots to rebuild it -- which wipes our tile and makes the store
+    // re-register on the next launch, producing an endless corruption loop.
+    // InstallTitleDir below is scoped to our own KFCS00001 title only, so it
+    // never touches sibling entries. If it is unavailable, skip registration
+    // rather than risk corrupting the user's app database.
+    LOG_WARN("Media tab tile: sceAppInstUtilInstallTitleDir unavailable; "
+             "skipping tile registration (AppInstallAll fallback removed to "
+             "avoid app.db corruption)");
+    return false;
   }
+  rc = fn_inst(kKfcMediaTileTitleId, "/user/app/", nullptr);
 
   if (rc == 0) {
     (void)mediatile_detail::write_file_bytes(marker_path, "1\n", 2);
