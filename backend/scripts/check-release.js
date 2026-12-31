@@ -2,6 +2,15 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
+
+// Permit only the reviewed admin navigation icon, including Vite's hashed copy.
+const consoleIconSha256 = "165864445a9d38844b11d40ffe6ccd02c4cecdc4b9848e6b98c0691dbbfb1f19";
+function isAdminIcon(relative, full) {
+  return (relative === "admin-app/src/assets/ps5-console.png" ||
+    /^web\/assets\/ps5-console-[A-Za-z0-9_-]+\.png$/.test(relative)) &&
+    crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex") === consoleIconSha256;
+}
 
 const argument = process.argv[2];
 const strict = argument === "--release-dir";
@@ -53,7 +62,7 @@ function inspect(directory, top = false) {
     if (strict && /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?js$/i.test(relative))
       problems.push(`test file in release: ${relative}`);
     if ([".png", ".jpg", ".jpeg"].includes(path.extname(entry.name).toLowerCase()) &&
-        !relative.startsWith("docs/screenshots/"))
+        !relative.startsWith("docs/screenshots/") && !isAdminIcon(relative, full))
       problems.push(`artwork outside documentation: ${relative}`);
     if (textExtensions.has(path.extname(entry.name).toLowerCase()) ||
         relative === "start-store.cmd" ||

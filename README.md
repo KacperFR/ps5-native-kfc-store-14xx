@@ -113,6 +113,7 @@ GitHub Actions builds `NativeStore.elf`, `StoreRnpsProbe.elf`, and the backend a
 
 ## Credits & License
 
+- Huge thanks to our beloved king [BreadJS](https://github.com/BreadJS) for [PR #1](https://github.com/KacperFR/ps5-native-kfc-store-14xx/pull/1) and [PR #2](https://github.com/KacperFR/ps5-native-kfc-store-14xx/pull/2): better console access, download management, and Store editing, plus the app database corruption fix. Much appreciated! 👑🍞
 - Original project by [Movinggun](https://github.com/Movinggun/ps5-native-kfc-store)
 - Built with [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), [OnionHEN](https://github.com/aydencharles/onionHEN) (`286de65`), [Jansson](https://github.com/akheron/jansson), [libsodium](https://github.com/jedisct1/libsodium), and [cJSON](https://github.com/DaveGamble/cJSON)
 - Released under [GPL-3.0](LICENSE)

@@ -726,7 +726,7 @@ function ConsoleAccess({ trackDraft, consoles, groups, refresh, reportError, rep
             setReportIp(event.target.value);
             sessionStorage.setItem('admin.reportIp', event.target.value);
           }} inputMode="decimal"
-          aria-describedby="firmware-report-help" placeholder="e.g. 192.168.1.42" required /></label>
+          aria-describedby="firmware-report-help" placeholder="e.g. ps5.local" required /></label>
         <button className="btn btn-primary btn-small" disabled={collecting} type="submit">
           {collecting ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> :
             <Download size={15} aria-hidden="true" />}
